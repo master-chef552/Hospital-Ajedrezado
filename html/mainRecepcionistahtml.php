@@ -1,9 +1,6 @@
 <?php
-session_start();
-if (empty($_SESSION['id_usuario'])) {
-    header('Location: login.html');
-    exit;
-}
+require_once __DIR__ . '/../php/auth.php';
+requierePagina(ROL_RECEPCIONISTA);
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -22,7 +19,8 @@ if (empty($_SESSION['id_usuario'])) {
         <div class="hospital-name">Hospital Ajedrezado</div>
       </a>
       <div class="profile-button">
-        <a href="perfilRecepcionista.html">
+        <a href="../php/logout.php" class="logout">Cerrar sesión</a>
+        <a href="perfil.php">
           <img src="../imagenes/sesion.png" alt="Perfil">
         </a>
       </div>
@@ -30,6 +28,7 @@ if (empty($_SESSION['id_usuario'])) {
 
   <div class="welcome">
     <h1>Bienvenido al sistema de Recepcionista</h1>
+    <p id="aviso" class="aviso" style="display:none;"></p>
   </div>
 
   <div class="creaPerfil">
@@ -98,14 +97,19 @@ if (empty($_SESSION['id_usuario'])) {
           </select>
         </div>
 
-        <div class="caja" id="sueldo" style="display: none;">
-          <h5>Sueldo:</h5>
-          <input type="number" id="sueldo" name="sueldo" placeholder="Ingrese el sueldo del empleado">
+        <div class="caja" id="cont-curp">
+          <h5>CURP del paciente</h5>
+          <input type="text" id="curp" name="curp" maxlength="18" placeholder="Ingrese la CURP" style="text-transform:uppercase">
         </div>
 
-        <div class="caja" id="rfc" style="display: none;">
+        <div class="caja" id="cont-sueldo" style="display: none;">
+          <h5>Sueldo:</h5>
+          <input type="number" id="sueldo" name="sueldo" min="0" step="0.01" placeholder="Ingrese el sueldo del empleado">
+        </div>
+
+        <div class="caja" id="cont-rfc" style="display: none;">
           <h5>RFC:</h5>
-          <input type="text" id="rfc" name="rfc" placeholder="Ingrese el RFC del empleado">
+          <input type="text" id="rfc" name="rfc" maxlength="13" placeholder="Ingrese el RFC del empleado" style="text-transform:uppercase">
         </div>
       </div>
         <div class="fila">  
@@ -136,23 +140,22 @@ if (empty($_SESSION['id_usuario'])) {
 
         </div>
 
-        
-      </div>
+
     </form>
   </div>
 
  <div class="funcionExtraP">
     <div class="funcionExtra">
       <h4>Agendar una cita</h4>
-      <a href="agendar.html"><button class="boton">Agendar</button></a>
+      <a href="agendarRecepcionista.php"><button class="boton">Agendar</button></a>
     </div>
     <div class="funcionExtra">
       <h4>Cancelar una cita</h4>
-      <a href="cancelar.html"><button class="boton">Cancelar</button></a>
+      <a href="cancelarRecepcionista.php"><button class="boton">Cancelar</button></a>
     </div>
     <div class="funcionExtra">
-      <h4>Cobrar medicamentos</h4>
-      <a href="cobrar.html"><button class="boton">Cobrar</button></a>
+      <h4>Cobrar citas</h4>
+      <a href="cobrarRecepcionista.php"><button class="boton">Cobrar</button></a>
     </div>
     <div class="funcionExtra">
       <h4>Dar de baja un Doctor</h4>
@@ -161,53 +164,56 @@ if (empty($_SESSION['id_usuario'])) {
   </div>
 
   <script>
-    
     const tipoUsuario  = document.getElementById('tipoUsuario');
-    const contTipoEmp   = document.getElementById('cont-tipoEmpleado');
-    const tipoEmpleado  = document.getElementById('tipoEmpleado');
-    const sueldo        = document.getElementById('sueldo');
-    const rfc          = document.getElementById('rfc');
-    const cedulaDoctor = document.getElementById('cont-cedula');
+    const tipoEmpleado = document.getElementById('tipoEmpleado');
+    const mostrar = (id, visible) => {
+      document.getElementById(id).style.display = visible ? 'flex' : 'none';
+    };
 
-    const contEsp = document.getElementById('cont-especialidad');
+    function actualizarCampos() {
+      const esEmpleado = tipoUsuario.value === 'empleado';
+      const esDoctor   = esEmpleado && tipoEmpleado.value === 'Doctor';
+      mostrar('cont-curp', !esEmpleado);
+      mostrar('cont-tipoEmpleado', esEmpleado);
+      mostrar('cont-sueldo', esEmpleado);
+      mostrar('cont-rfc', esEmpleado);
+      mostrar('cont-especialidad', esDoctor);
+      mostrar('cont-cedula', esDoctor);
+      // Sólo son obligatorios los campos que se ven
+      document.getElementById('curp').required         = !esEmpleado;
+      tipoEmpleado.required                            = esEmpleado;
+      document.getElementById('sueldo').required       = esEmpleado;
+      document.getElementById('rfc').required          = esEmpleado;
+      document.getElementById('especialidad').required = esDoctor;
+      document.getElementById('cedulaDoctor').required = esDoctor;
+      if (!esEmpleado) tipoEmpleado.value = '';
+    }
+    tipoUsuario.addEventListener('change', actualizarCampos);
+    tipoEmpleado.addEventListener('change', actualizarCampos);
+    actualizarCampos();
 
-    // Mostrar/ocultar "¿Qué tipo de empleado?"
-    tipoUsuario.addEventListener('change', () => {
-      if (tipoUsuario.value === 'doctor') {
-        contTipoEmp.style.display = 'flex';
-      } else {
-        contTipoEmp.style.display = 'none';
-        // ocultar también especialidad en caso de cambio atrás
-        contEsp.style.display = 'none';
-        cedulaDoctor.style.display = 'none';
-        tipoEmpleado.value = '';
+    document.querySelector('.creaPerfil form').addEventListener('submit', e => {
+      if (document.getElementById('contrasena').value !== document.getElementById('contrasena2').value) {
+        e.preventDefault();
+        alert('Las contraseñas no coinciden.');
       }
     });
 
-    // Mostrar/ocultar "¿Qué especialidad?"
-    tipoEmpleado.addEventListener('change', () => {
-      if (tipoEmpleado.value === 'Doctor') {
-        contEsp.style.display = 'flex';
-        cedulaDoctor.style.display = 'flex';
+    // Aviso de éxito / error que regresa registroRecep.php
+    (function () {
+      const q = new URLSearchParams(location.search);
+      const aviso = document.getElementById('aviso');
+      if (q.get('user_created') === '1') {
+        aviso.textContent = 'Perfil creado correctamente.';
+        aviso.className = 'aviso ok';
+      } else if (q.get('error')) {
+        aviso.textContent = q.get('error');
+        aviso.className = 'aviso error';
       } else {
-        contEsp.style.display = 'none';
-        cedulaDoctor.style.display = 'none';
+        return;
       }
-    });
-
-
-    tipoUsuario.addEventListener('change', () => {
-      if (tipoUsuario.value === 'empleado') {
-        contTipoEmp.style.display = 'flex';
-        sueldo.style.display = 'flex';
-        rfc.style.display = 'flex';
-      } else {
-        contTipoEmp.style.display = 'none';
-        sueldo.style.display = 'none';
-        rfc.style.display = 'none';
-        tipoEmpleado.value = '';
-      }
-    });
+      aviso.style.display = 'block';
+    })();
   </script>
 </body>
 </html>

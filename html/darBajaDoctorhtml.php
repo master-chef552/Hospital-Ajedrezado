@@ -1,26 +1,22 @@
 <?php
-session_start();
-if (empty($_SESSION['id_usuario'])) {
-    header('Location: login.html');
-    exit;
-}
+require_once __DIR__ . '/../php/auth.php';
+requierePagina(ROL_RECEPCIONISTA);
 ?>
-<!-- Inicio de cobrar.html -->
 <!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Perfil del doctor</title>
+  <title>Dar de baja a un doctor</title>
   <link rel="icon" href="../imagenes/kaguyafondo.jpg" type="image/png">
   <link rel="stylesheet" href="../css/darBajaDoc.css">
 </head>
 <body>
   <!-- Barra de navegación -->
   <div class="navbar">
-      <div class="hospital-name">Hospital Ajedrezado</div>
+      <a href="mainRecepcionistahtml.php" class="color"><div class="hospital-name">Hospital Ajedrezado</div></a>
     <div class="profile-button">
-        <img src="../imagenes/sesion.png" alt="Perfil">
+        <a href="mainRecepcionistahtml.php"><img src="../imagenes/sesion.png" alt="Inicio"></a>
     </div>
   </div>
 
@@ -44,6 +40,8 @@ if (empty($_SESSION['id_usuario'])) {
  <!-- Script de búsqueda -->
   <script>
   let doctorData = null;
+  const esc = v => String(v ?? '').replace(/[&<>"']/g,
+    c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
   document.getElementById('buscarDoctor').addEventListener('click', () => {
     const cedula = document.getElementById('cedulaDoctor').value.trim();
@@ -60,21 +58,19 @@ if (empty($_SESSION['id_usuario'])) {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ cedula })
     })
-    .then(res => {
-      if (!res.ok) throw new Error('Error en la petición');
-      return res.json();
-    })
+    .then(res => res.json())
     .then(data => {
       if (data.error) {
-        infoDiv.innerHTML = `<p style="color:red;">${data.error}</p>`;
+        infoDiv.innerHTML = `<p style="color:red;">${esc(data.error)}</p>`;
         doctorData = null;
       } else {
         doctorData = data;
         infoDiv.innerHTML = `
-          <p><strong>Cédula:</strong> ${data.cedula}</p>
-          <p><strong>Nombre:</strong> ${data.nombre}</p>
-          <p><strong>Teléfono:</strong> ${data.telefono}</p>
-          <p><strong>Fecha de nacimiento:</strong> ${data.fecha_nac}</p>
+          <p><strong>Cédula:</strong> ${esc(data.cedula)}</p>
+          <p><strong>Nombre:</strong> ${esc(data.nombre)}</p>
+          <p><strong>Teléfono:</strong> ${esc(data.telefono)}</p>
+          <p><strong>Fecha de nacimiento:</strong> ${esc(data.fecha_nac)}</p>
+          <p><strong>Estatus:</strong> ${esc(data.estatus)}</p>
           <p><strong>Citas pendientes:</strong> ${data.pendientes === 'si' ? 'Sí' : 'No'}</p>
         `;
       }
@@ -97,21 +93,20 @@ if (empty($_SESSION['id_usuario'])) {
       return;
     }
 
+    if (!confirm(`¿Dar de baja al doctor ${doctorData.nombre}? Ya no podrá iniciar sesión ni recibir citas.`)) return;
+
     // Si no hay pendientes, procedemos a dar de baja
     fetch('../php/darBaja.php?action=darBaja', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ cedula: doctorData.cedula })
     })
-    .then(res => {
-      if (!res.ok) throw new Error('Error en la petición de baja');
-      return res.json();
-    })
+    .then(res => res.json())
     .then(resp => {
       if (resp.error) {
-        infoDiv.innerHTML = `<p style="color:red;">${resp.error}</p>`;
+        infoDiv.innerHTML = `<p style="color:red;">${esc(resp.error)}</p>`;
       } else {
-        infoDiv.innerHTML = `<p style="color:green;">${resp.message || 'Doctor dado de baja exitosamente.'}</p>`;
+        infoDiv.innerHTML = `<p style="color:green;">${esc(resp.message || 'Doctor dado de baja exitosamente.')}</p>`;
         doctorData = null;
       }
     })
@@ -128,4 +123,3 @@ if (empty($_SESSION['id_usuario'])) {
 </body>
 </html>
 
-<!-- fin de cobrar.html -->

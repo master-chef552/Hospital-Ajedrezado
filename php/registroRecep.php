@@ -1,7 +1,18 @@
 <?php
-// registroRecep.php
-session_start();
+// registroRecep.php — la recepcionista da de alta pacientes, doctores o recepcionistas.
 require_once __DIR__ . '/conexion.php';
+require_once __DIR__ . '/auth.php';
+
+// Sólo una recepcionista con sesión puede crear cuentas (antes cualquiera podía).
+if (empty($_SESSION['id_usuario']) || (int)($_SESSION['id_tipo_usuario'] ?? 0) !== ROL_RECEPCIONISTA) {
+    header('Location: ../html/login.html');
+    exit;
+}
+
+function volver(string $msg): void {
+    header('Location: ../html/mainRecepcionistahtml.php?error=' . urlencode($msg));
+    exit;
+}
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     header('Location: ../html/mainRecepcionistahtml.php');
@@ -24,6 +35,7 @@ $sueldo         = trim($_POST['sueldo'] ?? '');
 $rfc            = trim($_POST['rfc'] ?? '');
 $especialidad   = trim($_POST['especialidad'] ?? '');
 $cedulaDoctor   = trim($_POST['cedulaDoctor'] ?? '');
+$curp           = strtoupper(trim($_POST['curp'] ?? ''));
 
 // 2) Validaciones básicas
 if (
@@ -31,35 +43,52 @@ if (
     !$fechaNac || !$telefono || !$nombreUsuario ||
     !$correo || !$pass || !$pass2
 ) {
-    die('Todos los campos son obligatorios.');
+    volver('Todos los campos son obligatorios.');
 }
 if ($pass !== $pass2) {
-    die('Las contraseñas no coinciden.');
+    volver('Las contraseñas no coinciden.');
+}
+if (strlen($pass) < 8) {
+    volver('La contraseña debe tener al menos 8 caracteres.');
+}
+if (!filter_var($correo, FILTER_VALIDATE_EMAIL)) {
+    volver('El correo no es válido.');
+}
+$st = sqlsrv_query($conn, 'SELECT COUNT(*) AS n FROM usuario WHERE correo = ?', [$correo]);
+if ($st && sqlsrv_fetch_array($st, SQLSRV_FETCH_ASSOC)['n'] > 0) {
+    volver('Ya existe una cuenta con ese correo.');
 }
 
 // 3) Determinar id_tipo_usuario
 if ($tipoUsuario === 'paciente') {
     $idTipoUsr = 1;
+    if (!preg_match('/^[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d$/', $curp)) {
+        volver('La CURP del paciente no es válida.');
+    }
 } elseif ($tipoUsuario === 'empleado') {
     if(empty($sueldo) || empty($rfc)) {
-        die('Sueldo y RFC son obligatorios para empleados.');
+        volver('Sueldo y RFC son obligatorios para empleados.');
     } elseif ($tipoEmpleado === 'Doctor') {
         $idTipoUsr = 2;
-        if (empty($especialidad)) {
-            die('Debes seleccionar una especialidad para el doctor.');
+        if (empty($especialidad) || empty($cedulaDoctor)) {
+            volver('Debes indicar la especialidad y la cédula del doctor.');
+        }
+        $st = sqlsrv_query($conn, 'SELECT COUNT(*) AS n FROM doctor WHERE cedula = ?', [$cedulaDoctor]);
+        if ($st && sqlsrv_fetch_array($st, SQLSRV_FETCH_ASSOC)['n'] > 0) {
+            volver('Ya existe un doctor con esa cédula.');
         }
     } elseif ($tipoEmpleado === 'Recepcionista') {
         $idTipoUsr = 3;
     } else {
-        die('Debes seleccionar tipo de empleado.');
+        volver('Debes seleccionar tipo de empleado.');
     }
 } else {
-    die('Tipo de usuario no válido.');
+    volver('Tipo de usuario no válido.');
 }
 
 // 4) Iniciar transacción
 if (!sqlsrv_begin_transaction($conn)) {
-    die('Error al iniciar transacción: ' . print_r(sqlsrv_errors(), true));
+    volver('No se pudo iniciar la transacción.');
 }
 
 try {
@@ -78,11 +107,19 @@ try {
     ";
     $params = [
         $nextUsr, $nombre, $apPaterno, $apMaterno,
-        $fechaNac, $telefono, $pass,
+        $fechaNac, $telefono, password_hash($pass, PASSWORD_DEFAULT),
         $nombreUsuario, $correo, $idTipoUsr
     ];
     if (!sqlsrv_query($conn, $sql, $params)) {
         throw new Exception('Error al insertar usuario: ' . print_r(sqlsrv_errors(), true));
+    }
+
+    // ——— Si es paciente, falta su registro en la tabla paciente ———
+    if ($tipoUsuario === 'paciente') {
+        $nextPac = siguienteId($conn, 'paciente', 'id_paciente');
+        if (!sqlsrv_query($conn, 'INSERT INTO paciente (id_paciente, id_usuario, curp) VALUES (?, ?, ?)', [$nextPac, $nextUsr, $curp])) {
+            throw new Exception('Error al insertar paciente: ' . print_r(sqlsrv_errors(), true));
+        }
     }
 
     // ——— Si es empleado, insertamos en empleado ———
@@ -193,6 +230,6 @@ try {
 }
 catch (Exception $e) {
     sqlsrv_rollback($conn);
-    die('Transacción abortada: ' . $e->getMessage());
+    error_log('registroRecep.php: ' . $e->getMessage());
+    volver('No se pudo crear el perfil. Revisa los datos e inténtalo de nuevo.');
 }
-?>

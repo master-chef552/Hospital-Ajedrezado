@@ -36,6 +36,13 @@
       const params = new URLSearchParams(window.location.search);
       const errorCode = params.get('error');  // devuelve "1", "2" o null
 
+      if (params.get('registered') === '1') {
+        const ok = document.getElementById('errorMsg');
+        ok.textContent = 'Cuenta creada. Ya puedes iniciar sesión.';
+        ok.style.color = 'green';
+        ok.style.display = 'block';
+      }
+
       if (!errorCode) {
         return; // no hay error, no hago nada
       }
@@ -48,6 +55,15 @@
           break;
         case '2':
           mensaje = 'Por favor, ingresa usuario y contraseña.';
+          break;
+        case '3':
+          mensaje = 'No se pudo consultar la base de datos. Intenta más tarde.';
+          break;
+        case '4':
+          mensaje = 'Tu cuenta no tiene un tipo de usuario válido.';
+          break;
+        case '5':
+          mensaje = 'Esta cuenta de empleado está dada de baja.';
           break;
         default:
           mensaje = 'Ocurrió un error desconocido.';

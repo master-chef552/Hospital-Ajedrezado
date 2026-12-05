@@ -1,55 +1,61 @@
 <?php
-require_once __DIR__ . "/conexion.php";
+require_once __DIR__ . '/conexion.php';
+require_once __DIR__ . '/auth.php';
 
-if ($_SERVER["REQUEST_METHOD"] !== "POST") {
-    header("Location: ../html/login.html");
-    exit();
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    header('Location: ../html/login.html');
+    exit;
 }
 
-$username = isset($_POST['username']) ? trim($_POST['username']) : '';
-$password = isset($_POST['password']) ? $_POST['password'] : '';
+$username = trim($_POST['username'] ?? '');
+$password = $_POST['password'] ?? '';
 
-if (empty($username) || empty($password)) {
-    header("Location: ../html/login.html?error=2");
-    exit();
+if ($username === '' || $password === '') {
+    header('Location: ../html/login.html?error=2');
+    exit;
 }
 
-// 1. Verificar usuario por correo y contraseña
-$sql = "SELECT id_usuario, id_tipo_usuario, contrasena  FROM usuario WHERE correo = ?";
-$params = [ $username ];
-
-$stmt = sqlsrv_query($conn, $sql, $params);
+$sql  = 'SELECT id_usuario, id_tipo_usuario, contrasena FROM usuario WHERE correo = ?';
+$stmt = sqlsrv_query($conn, $sql, [strtolower($username)]);
 if ($stmt === false) {
-    die("Error en la consulta de usuario: " . print_r(sqlsrv_errors(), true));
+    error_log('login: ' . print_r(sqlsrv_errors(), true));
+    header('Location: ../html/login.html?error=3');
+    exit;
 }
 
-if ($row = sqlsrv_fetch_array($stmt, SQLSRV_FETCH_ASSOC)) {
-    if ($password === $row['contrasena']) {
-        session_start();
-        $_SESSION['id_usuario'] = $row['id_usuario'];
-        $_SESSION['id_tipo_usuario'] = $row['id_tipo_usuario'];
+$row = sqlsrv_fetch_array($stmt, SQLSRV_FETCH_ASSOC);
+$guardada = $row['contrasena'] ?? '';
 
-        // 2. Redirigir según tipo de usuario
-        switch ($row['id_tipo_usuario']) {
-            case 1:
-                header("Location: ../html/mainPacientehtml.php");
-                break;
-            case 2:
-                header("Location: ../html/mainDoctorhtml.php");
-                break;
-            case 3:
-                header("Location: ../html/mainRecepcionistahtml.php");
-                break;
-            default:
-                header("Location: ../html/login.html?error=4"); // tipo inválido
-                break;
-        }
-        exit();
-    } else {
-        header("Location: ../html/login.html?error=1"); // contraseña incorrecta
-        exit();
+// Acepta contraseñas con hash (nuevas) y en texto plano (cuentas viejas).
+$esHash = strncmp($guardada, '$2y$', 4) === 0 || strncmp($guardada, '$argon2', 7) === 0;
+$valida = $row && ($esHash ? password_verify($password, $guardada) : hash_equals($guardada, $password));
+
+if (!$valida) {
+    header('Location: ../html/login.html?error=1');
+    exit;
+}
+
+// Si la cuenta tenía la contraseña en texto plano, la convertimos a hash.
+// (Requiere que la columna contrasena sea VARCHAR(255); ver README.)
+if (!$esHash) {
+    sqlsrv_query($conn, 'UPDATE usuario SET contrasena = ? WHERE id_usuario = ?',
+        [password_hash($password, PASSWORD_DEFAULT), $row['id_usuario']]);
+}
+
+// Cuenta de empleado dada de baja: no puede entrar.
+if ((int)$row['id_tipo_usuario'] !== ROL_PACIENTE) {
+    $st = sqlsrv_query($conn, 'SELECT estatus FROM empleado WHERE id_usuario = ?', [$row['id_usuario']]);
+    $emp = $st ? sqlsrv_fetch_array($st, SQLSRV_FETCH_ASSOC) : null;
+    if ($emp && strcasecmp(trim($emp['estatus']), 'Activo') !== 0) {
+        header('Location: ../html/login.html?error=5');
+        exit;
     }
-} else {
-    header("Location: ../html/login.html?error=1"); // usuario no encontrado
-    exit();
 }
+
+session_regenerate_id(true);
+$_SESSION['id_usuario']      = (int)$row['id_usuario'];
+$_SESSION['id_tipo_usuario'] = (int)$row['id_tipo_usuario'];
+
+$destino = paginaInicioRol((int)$row['id_tipo_usuario']);
+header('Location: ../html/' . ($destino === 'login.html' ? 'login.html?error=4' : $destino));
+exit;

@@ -250,3 +250,10 @@ html, body {
 
 
 /*fin mainDoctor.css*/
+/* Avisos y cierre de sesión */
+.aviso { max-width: 700px; margin: 0 auto; padding: 10px 15px; border-radius: 10px; font-weight: bold; }
+.aviso.ok { background: #d4edda; color: #155724; }
+.aviso.error { background: #f8d7da; color: #721c24; }
+.profile-button { display: flex; align-items: center; gap: 15px; }
+.logout { color: #fff; text-decoration: none; font-weight: bold; border: 1px solid #fff; padding: 6px 12px; border-radius: 8px; }
+.logout:hover { background: rgba(255,255,255,0.2); }
