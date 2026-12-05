@@ -1,97 +1,76 @@
 <?php
-// registro.php
-session_start();
-require_once __DIR__ . "/conexion.php";
+// registro.php — alta de pacientes desde la página pública "Crear cuenta".
+require_once __DIR__ . '/conexion.php';
+require_once __DIR__ . '/auth.php';
 
-if ($_SERVER["REQUEST_METHOD"] !== "POST") {
-    header("Location: ../html/createAccount.html");
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    header('Location: ../html/createAccount.html');
     exit;
 }
 
-// 1) Recoger y sanitizar
-$nombre        = ucwords(strtolower(trim($_POST['nombre'] ?? "")));
-$ap_paterno    = ucwords(strtolower(trim($_POST['ap_paterno'] ?? "")));
-$ap_materno    = ucwords(strtolower(trim($_POST['ap_materno'] ?? "")));
-$fecha_nac     = $_POST['fecha_nacimiento'] ?? "";
-$CURP         = strtoupper(trim($_POST['curp'] ?? ""));
-$telefono      = trim($_POST['telefono'] ?? "");
-$correo        = strtolower(trim($_POST['correo'] ?? ""));
-$nombre_usuario= strtolower(trim($_POST['nombre_usuario'] ?? ""));
-$password      = $_POST['contrasena'] ?? "";
-$confirmPass   = $_POST['confirmarContrasena'] ?? "";
-$idTipoUsr     = intval($_POST['id_tipo_usuario'] ?? 1);
-
-// 2) Validaciones básicas
-if (
-    empty($nombre) || empty($ap_paterno) || empty($ap_materno) ||
-    empty($fecha_nac) || empty($CURP) || empty($telefono) ||
-    empty($correo) || empty($password) || empty($confirmPass)
-) {
-    die("Todos los campos son obligatorios.");
-}
-if ($password !== $confirmPass) {
-    die("Las contraseñas no coinciden.");
+function volver(string $codigo): void {
+    header('Location: ../html/createAccount.html?error=' . $codigo);
+    exit;
 }
 
-// 3) Iniciar transacción
-if (!sqlsrv_begin_transaction($conn)) {
-    die("No se pudo iniciar transacción: " . print_r(sqlsrv_errors(), true));
+// 1) Recoger y normalizar
+$nombre      = mb_convert_case(trim($_POST['nombre'] ?? ''), MB_CASE_TITLE, 'UTF-8');
+$ap_paterno  = mb_convert_case(trim($_POST['ap_paterno'] ?? ''), MB_CASE_TITLE, 'UTF-8');
+$ap_materno  = mb_convert_case(trim($_POST['ap_materno'] ?? ''), MB_CASE_TITLE, 'UTF-8');
+$fecha_nac   = $_POST['fecha_nacimiento'] ?? '';
+$curp        = strtoupper(trim($_POST['curp'] ?? ''));
+$telefono    = preg_replace('/\D/', '', $_POST['telefono'] ?? '');
+$correo      = strtolower(trim($_POST['correo'] ?? ''));
+$password    = $_POST['contrasena'] ?? '';
+$confirmPass = $_POST['confirmarContrasena'] ?? '';
+$nombre_usuario = strtolower(trim($_POST['nombre_usuario'] ?? '')) ?: mb_strtolower($nombre, 'UTF-8');
+// El tipo de usuario NUNCA se toma del formulario: aquí sólo se crean pacientes.
+$idTipoUsr = ROL_PACIENTE;
+
+// 2) Validaciones
+if (!$nombre || !$ap_paterno || !$ap_materno || !$fecha_nac || !$curp || !$telefono || !$correo || !$password) {
+    volver('campos');
 }
+if ($password !== $confirmPass)                         volver('pass');
+if (strlen($password) < 8)                              volver('passCorta');
+if (!filter_var($correo, FILTER_VALIDATE_EMAIL))        volver('correo');
+if (!preg_match('/^[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d$/', $curp)) volver('curp');
+if (strlen($telefono) !== 10)                           volver('telefono');
+if (strtotime($fecha_nac) === false || strtotime($fecha_nac) > time()) volver('fecha');
+
+// ¿Correo o CURP ya registrados?
+$st = sqlsrv_query($conn, 'SELECT COUNT(*) AS n FROM usuario WHERE correo = ?', [$correo]);
+if ($st && sqlsrv_fetch_array($st, SQLSRV_FETCH_ASSOC)['n'] > 0) volver('correoExiste');
+$st = sqlsrv_query($conn, 'SELECT COUNT(*) AS n FROM paciente WHERE curp = ?', [$curp]);
+if ($st && sqlsrv_fetch_array($st, SQLSRV_FETCH_ASSOC)['n'] > 0) volver('curpExiste');
+
+// 3) Transacción
+if (!sqlsrv_begin_transaction($conn)) volver('bd');
 
 try {
-    // — Insertar en usuario —
-    $sqlMaxUsr = "SELECT ISNULL(MAX(id_usuario),0)+1 AS next_id FROM usuario";
-    $resMaxUsr = sqlsrv_query($conn, $sqlMaxUsr);
-    $rowUsr    = sqlsrv_fetch_array($resMaxUsr, SQLSRV_FETCH_ASSOC);
-    $nextUsr   = (int)$rowUsr['next_id'];
-    sqlsrv_free_stmt($resMaxUsr);
-
-    $sqlUsr = "
+    $nextUsr = siguienteId($conn, 'usuario', 'id_usuario');
+    $sqlUsr = '
       INSERT INTO usuario
-        (id_usuario, nombre, ap_paterno, ap_materno,
-         fecha_nacimiento, telefono, contrasena,
-         nombre_usuario, correo, id_tipo_usuario)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ";
-    $paramsUsr = [
-      $nextUsr, $nombre, $ap_paterno, $ap_materno,
-      $fecha_nac, $telefono, $password,
-      $nombre_usuario, $correo, $idTipoUsr
-    ];
-    $stmtUsr = sqlsrv_query($conn, $sqlUsr, $paramsUsr);
-    if ($stmtUsr === false) {
-        throw new Exception("Error insert usuario: " . print_r(sqlsrv_errors(), true));
-    }
-    sqlsrv_free_stmt($stmtUsr);
+        (id_usuario, nombre, ap_paterno, ap_materno, fecha_nacimiento,
+         telefono, contrasena, nombre_usuario, correo, id_tipo_usuario)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
+    $ok = sqlsrv_query($conn, $sqlUsr, [
+        $nextUsr, $nombre, $ap_paterno, $ap_materno, $fecha_nac,
+        $telefono, password_hash($password, PASSWORD_DEFAULT), $nombre_usuario, $correo, $idTipoUsr,
+    ]);
+    if ($ok === false) throw new Exception('usuario: ' . print_r(sqlsrv_errors(), true));
 
-    // — Insertar en paciente (solo la referencia) —
-    $sqlMaxPac = "SELECT ISNULL(MAX(id_paciente),0)+1 AS next_id FROM paciente";
-    $resMaxPac = sqlsrv_query($conn, $sqlMaxPac);
-    $rowPac    = sqlsrv_fetch_array($resMaxPac, SQLSRV_FETCH_ASSOC);
-    $nextPac   = (int)$rowPac['next_id'];
-    sqlsrv_free_stmt($resMaxPac);
+    $nextPac = siguienteId($conn, 'paciente', 'id_paciente');
+    $ok = sqlsrv_query($conn, 'INSERT INTO paciente (id_paciente, id_usuario, curp) VALUES (?, ?, ?)',
+        [$nextPac, $nextUsr, $curp]);
+    if ($ok === false) throw new Exception('paciente: ' . print_r(sqlsrv_errors(), true));
 
-    $sqlPac = "
-      INSERT INTO paciente
-        (id_paciente, id_usuario, curp)
-      VALUES (?, ?, ?)
-    ";
-    $paramsPac = [ $nextPac, $nextUsr, $CURP ];
-    $stmtPac   = sqlsrv_query($conn, $sqlPac, $paramsPac);
-    if ($stmtPac === false) {
-        throw new Exception("Error insert paciente: " . print_r(sqlsrv_errors(), true));
-    }
-    sqlsrv_free_stmt($stmtPac);
+    if (!sqlsrv_commit($conn)) throw new Exception('commit: ' . print_r(sqlsrv_errors(), true));
 
-    // — Commit y redirección —
-    if (!sqlsrv_commit($conn)) {
-        throw new Exception("Error al confirmar: " . print_r(sqlsrv_errors(), true));
-    }
-    header("Location: ../html/login.html?registered=1");
+    header('Location: ../html/login.html?registered=1');
     exit;
-}
-catch (Exception $e) {
+} catch (Exception $e) {
     sqlsrv_rollback($conn);
-    die("Transacción abortada: " . $e->getMessage());
+    error_log('registro.php: ' . $e->getMessage());
+    volver('bd');
 }
-?>

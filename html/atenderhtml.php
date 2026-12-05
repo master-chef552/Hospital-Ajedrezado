@@ -1,17 +1,12 @@
 <?php
-session_start();
-if (empty($_SESSION['id_usuario'])) {
-    header('Location: login.html');
+require_once __DIR__ . '/../php/auth.php';
+requierePagina(ROL_DOCTOR);
+
+$id_cita = (int)($_POST['id_cita'] ?? 0);
+if (!$id_cita) {
+    header('Location: mainDoctorhtml.php');
     exit;
 }
-
-$id_paciente = $_POST['id_paciente'] ?? null;
-$id_cita     = $_POST['id_cita'] ?? null;
-
-if (!$id_paciente || !$id_cita) {
-    die("Faltan datos necesarios para atender la cita.");
-}
-
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -26,7 +21,7 @@ if (!$id_paciente || !$id_cita) {
 
   <!-- Navbar -->
   <div class="navbar">
-    <div class="hospital-name">Hospital Ajedrezado</div>
+    <a href="mainDoctorhtml.php" class="color"><div class="hospital-name">Hospital Ajedrezado</div></a>
     <div class="profile-button">
       <img src="../imagenes/sesion.png" alt="Perfil">
     </div>
@@ -57,8 +52,8 @@ if (!$id_paciente || !$id_cita) {
     <h3>Observaciones</h3>
     <textarea id="observaciones" placeholder="Ingrese las observaciones del paciente" rows="4" required></textarea>
 
-    <button id="btn-falto" class="btn-fin" data-idcita="<?php echo $id_cita; ?>">El paciente faltó a la cita</button>
-    <button id="btn-finalizar" class="btn-fin" data-idcita="<?php echo $id_cita; ?>">Finalizar la cita</button>
+    <button id="btn-falto" class="btn-fin" data-idcita="<?= $id_cita ?>">El paciente faltó a la cita</button>
+    <button id="btn-finalizar" class="btn-fin" data-idcita="<?= $id_cita ?>">Finalizar la cita</button>
   </div>
 
 
@@ -66,11 +61,6 @@ if (!$id_paciente || !$id_cita) {
    <!-- JavaScript al final -->
   <script>
     
-    // Elimina la entrada anterior del historial
-    history.pushState(null, "", location.href);
-    window.onpopstate = function () {
-      history.pushState(null, "", location.href);
-    };
 
 
 
@@ -78,6 +68,7 @@ if (!$id_paciente || !$id_cita) {
 //se registra la inasistencia del paciente
     document.getElementById('btn-falto').addEventListener('click', function () {
     const idCita = this.dataset.idcita;
+    if (!confirm('¿Confirmas que el paciente no se presentó?')) return;
 
     if (!idCita) {
       alert('No se puede registrar la falta porque falta el ID de la cita.');
@@ -97,8 +88,7 @@ if (!$id_paciente || !$id_cita) {
     .then(res => res.json())
     .then(data => {
       if (data.success) {
-        alert('Falta registrada correctamente.');
-        // Redirigir, actualizar o limpiar
+        location.href = 'mainDoctorhtml.php?falta=1';
       } else {
         alert('Error: ' + (data.error || 'No se pudo registrar la falta.'));
       }
@@ -133,8 +123,6 @@ if (!$id_paciente || !$id_cita) {
     },
     body: new URLSearchParams({
       action: 'finalizarCita',
-      id_usuario: <?php echo $_SESSION['id_usuario']; ?>, // Asegúrate de que el ID del usuario esté disponible
-      id_paciente: <?php echo $id_paciente; ?>, // Asegúrate de que el ID del paciente esté disponible
       id_cita: idCita,
       diagnostico: diagnostico,
       nombre_medicamento: nombreMedicamento,
@@ -145,8 +133,7 @@ if (!$id_paciente || !$id_cita) {
   .then(res => res.json())
   .then(data => {
     if (data.success) {
-      alert('Cita finalizada correctamente.');
-      // Aquí puedes redirigir o actualizar la vista
+      location.href = 'mainDoctorhtml.php?finalizada=1';
     } else {
       alert('Error: ' + (data.error || 'No se pudo finalizar la cita.'));
     }

@@ -1,10 +1,6 @@
 <?php
-session_start();
-if (empty($_SESSION['id_usuario'])) {
-    header('Location: login.html');
-    exit;
-}
-
+require_once __DIR__ . '/../php/auth.php';
+requierePagina(ROL_DOCTOR);
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -24,7 +20,8 @@ if (empty($_SESSION['id_usuario'])) {
         <div class="hospital-name">Hospital Ajedrezado</div>
       </a>
       <div class="profile-button">
-        <a href="perfilDoc.html">
+        <a href="../php/logout.php" class="logout">Cerrar sesión</a>
+        <a href="perfil.php">
           <img src="../imagenes/sesion.png" alt="Perfil">
         </a>
       </div>
@@ -33,6 +30,7 @@ if (empty($_SESSION['id_usuario'])) {
     <!-- Bienvenida -->
     <div class="welcome">
       <h1>Bienvenido</h1>
+      <p id="aviso" class="aviso" style="display:none;"></p>
     </div>
 
     <!-- Agenda -->
@@ -41,8 +39,8 @@ if (empty($_SESSION['id_usuario'])) {
 
       <div class="botones">
             <p>Citas</p>
-             <button type="submit" id="btn-atendidas" class="disenio">Atendidas</button>
-             <button type="submit" id="btn-pendientes" class="disenio">Pendientes</button>
+             <button type="button" id="btn-pendientes" class="disenio">Pendientes</button>
+             <button type="button" id="btn-atendidas" class="disenio">Atendidas</button>
           </div>
 
       <div class="agenda-citasDatos">
@@ -76,278 +74,149 @@ if (empty($_SESSION['id_usuario'])) {
 
 
     <script>
+let todasLasCitas = [];
 
-      let todasLasCitas = [];
+const esc = v => String(v ?? '').replace(/[&<>"']/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
+const fetchJSON = url => fetch(url, { credentials: 'include' }).then(async r => {
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `Error HTTP ${r.status}`);
+  return data;
+});
+
+// Avisos que regresa el servidor (?cancelada=1, ?error=1, ?finalizada=1, ?falta=1)
+(function () {
+  const q = new URLSearchParams(location.search);
+  const aviso = document.getElementById('aviso');
+  const msgs = {
+    cancelada: ['Se envió la solicitud de cancelación a recepción.', 'ok'],
+    finalizada: ['La cita se finalizó y la receta quedó registrada.', 'ok'],
+    falta: ['Se registró la inasistencia del paciente.', 'ok'],
+    error: ['No se pudo completar la acción.', 'error']
+  };
+  for (const k in msgs) {
+    if (q.has(k)) {
+      aviso.textContent = msgs[k][0];
+      aviso.className = 'aviso ' + msgs[k][1];
+      aviso.style.display = 'block';
+    }
+  }
+})();
 
 document.addEventListener("DOMContentLoaded", () => {
-  fetch("../php/mainDoctor.php")
-    .then(response => {
-      if (!response.ok) {
-        return response.text().then(text => {
-          throw new Error(`Error HTTP ${response.status}: ${text}`);
-        });
-      }
-      return response.json();
-    })
+  fetchJSON("../php/mainDoctor.php")
     .then(data => {
-      if (data.error) {
-        alert("Error: " + data.error);
-        return;
-      }
-      todasLasCitas = data; // Guardamos todas las citas
+      todasLasCitas = data;
+      mostrarLista('pendientes');   // al entrar se ven directo las pendientes
     })
     .catch(err => {
-      console.error("Error al cargar citas:", err);
+      document.getElementById("agenda-citas").innerHTML = `<p>${esc(err.message)}</p>`;
     });
 });
 
-
-
-function mostrarCitasAtendidas(data){
+// tipo = 'pendientes' (pagadas, por atender) o 'atendidas'
+function mostrarLista(tipo) {
   const citasDiv = document.getElementById("agenda-citas");
-  const datosDiv = document.getElementById("agenda-datos");
-  const botones = document.getElementById("agenda-footer");
+  const botones  = document.getElementById("agenda-footer");
+  document.getElementById("agenda-datos").innerHTML = "";
+  document.querySelector("#historialPaciente .infoPaciente").innerHTML = "";
+  botones.innerHTML = "";
 
-  datosDiv.innerHTML = ""; // Limpiar el contenido previo
-  
+  const estado = tipo === 'atendidas' ? 6 : 2;
+  const lista  = todasLasCitas.filter(c => Number(c.id_estado_cita) === estado);
 
-  let botonesAC = `<p>Citas atendidas</p>`;
-
-  if (data.length === 0) {
-    citasDiv.innerHTML = "<p>No hay citas atendidas.</p>";
+  if (lista.length === 0) {
+    citasDiv.innerHTML = `<p>No hay citas ${tipo === 'atendidas' ? 'atendidas' : 'pendientes'}.</p>`;
     return;
   }
 
-  let citasHTML = `<table class="citas-table">
-    <thead><tr>
-      <th>Citas atendidas</th>
-    </tr></thead><tbody>`;
-
-  data.forEach(cita => {
-    const idCita = cita.id_cita;
-
-    if (cita.id_estado_cita == 6) {
-  citasHTML += `<tr>
-    <td data-label="ID Cita" style="text-align: center;">
-      <button type="button" class="disenio btn-cita" data-idcita="${idCita}">Informacion de la cita:${idCita}</button>
-    </td>
-  </tr>`;
-}
-
+  let html = `<table class="citas-table">
+    <thead><tr><th>${tipo === 'atendidas' ? 'Citas atendidas' : 'Próximas citas'}</th></tr></thead><tbody>`;
+  lista.forEach(c => {
+    html += `<tr><td style="text-align:center;">
+      <button type="button" class="disenio btn-cita" data-idcita="${esc(c.id_cita)}" data-idpaciente="${esc(c.id_paciente)}">
+        ${esc(c.fecha_cita)} — ${esc(c.nombrePaciente)}
+      </button></td></tr>`;
   });
+  citasDiv.innerHTML = html + `</tbody></table>`;
 
-  citasHTML += `</tbody></table>`;
-  citasDiv.innerHTML = citasHTML;
-  botones.innerHTML = botonesAC;
-// Agregar el evento a los botones de las citas atendidas
- document.querySelectorAll(".btn-cita").forEach(btn => {
-  btn.addEventListener("click", () => {
-    const id = btn.dataset.idcita;  // toma el valor del atributo data-idcita
-    const citaSeleccionada = data.find(c => c.id_cita == id);
-    if (citaSeleccionada) {
-      mostrarDatosCita(citaSeleccionada);  // pásalo como arreglo si tu función lo espera así
-    }
-  });
-});
-
-
-}
-
-
-function mostrarCitasPendientes(data) {
-  const citasDiv = document.getElementById("agenda-citas");
-  const datosDiv = document.getElementById("agenda-datos");
-  const botones = document.getElementById("agenda-footer");
-
-  datosDiv.innerHTML = ""; // Limpiar contenido previo
-  botones.innerHTML = "";  // Limpiar botones previos
-
-  if (data.length === 0) {
-    citasDiv.innerHTML = "<p>No hay citas próximas.</p>";
-    return;
-  }
-
-  let citasHTML = `<table class="citas-table">
-    <thead><tr><th>Próximas citas</th></tr></thead><tbody>`;
-
-  data.forEach(cita => {
-    if (cita.id_estado_cita == 2) {
-      citasHTML += `<tr>
-        <td style="text-align: center;">
-          <button type="button" class="disenio btn-cita" 
-            data-idcita="${cita.id_cita}" 
-            data-idpaciente="${cita.id_paciente}" 
-            data-idusuario="${cita.id_usuario}">
-            Información de la cita: ${cita.id_cita}
-          </button>
-        </td>
-      </tr>`;
-    }
-  });
-
-  citasHTML += `</tbody></table>`;
-  citasDiv.innerHTML = citasHTML;
-
-  document.querySelectorAll(".btn-cita").forEach(btn => {
+  citasDiv.querySelectorAll(".btn-cita").forEach(btn => {
     btn.addEventListener("click", () => {
       const idCita = btn.dataset.idcita;
       const idPaciente = btn.dataset.idpaciente;
-      const idUsuario = btn.dataset.idusuario;
-
       mostrarDatosCita(idCita);
 
-      // Generamos los botones dinámicamente
-      botones.innerHTML = `
-  <form method="POST" action="../php/mainDoctor.php" style="display:inline;">
-    <input type="hidden" name="action" value="cancelarCita">
-    <input type="hidden" name="id_cita" value="${idCita}">
-    <button type="submit" class="disenio">Solicitar cancelación para ${idCita}</button>
-  </form>
-
-  <form method="POST" action="atenderhtml.php" style="display:inline;">
-  <input type="hidden" name="id_paciente" value="${idPaciente}">
-  <input type="hidden" name="id_cita" value="${idCita}">
-  <button type="submit" class="disenio1">Atender cita ${idCita}</button>
-</form>
-
-`;
-
+      if (tipo === 'pendientes') {
+        botones.innerHTML = `
+          <form method="POST" action="../php/mainDoctor.php" style="display:inline;"
+                onsubmit="return confirm('¿Solicitar la cancelación de esta cita?');">
+            <input type="hidden" name="action" value="cancelarCita">
+            <input type="hidden" name="id_cita" value="${esc(idCita)}">
+            <button type="submit" class="disenio">Solicitar cancelación</button>
+          </form>
+          <form method="POST" action="atenderhtml.php" style="display:inline;">
+            <input type="hidden" name="id_paciente" value="${esc(idPaciente)}">
+            <input type="hidden" name="id_cita" value="${esc(idCita)}">
+            <button type="submit" class="disenio1">Atender cita</button>
+          </form>`;
+      } else {
+        botones.innerHTML = `<p>Cita atendida</p>`;
+      }
     });
   });
 }
 
-
-//funcion para mostrar los datos de la cita y el historial del paciente
+// Datos de la cita seleccionada + historial del paciente
 function mostrarDatosCita(id_cita) {
-  const citasDiv = document.getElementById("agenda-datos");
+  const datosDiv = document.getElementById("agenda-datos");
+  datosDiv.innerHTML = "<p>Cargando…</p>";
 
-  fetch(`../php/mainDoctor.php?action=getInfoCita&id_cita=${id_cita}`)
-
-    .then(response => {
-      if (!response.ok) {
-        throw new Error("Error al obtener la cita");
-      }
-      return response.json();
-    })
+  fetchJSON(`../php/mainDoctor.php?action=getInfoCita&id_cita=${encodeURIComponent(id_cita)}`)
     .then(cita => {
-      if (cita.error) {
-        citasDiv.innerHTML = `<p>${cita.error}</p>`;
-        return;
-      }
-
-      let datosHTML = `
-<table class="datos-cita-table">
-  <thead>
-    <tr><th colspan="2">Datos de la cita</th></tr>
-  </thead>
-  <tbody>
-    <tr><td><strong>Paciente:</strong></td><td>${cita.nombrePaciente}</td></tr>
-    <tr><td><strong>Cédula del doctor:</strong></td><td>${cita.cedula}</td></tr>
-    <tr><td><strong>Folio:</strong></td><td>${cita.folio}</td></tr>
-    <tr><td><strong>Fecha:</strong></td><td>${cita.fecha_cita}</td></tr>
-    <tr><td><strong>Consultorio:</strong></td><td>${cita.numero_consultorio}</td></tr>
-  </tbody>
-</table>`;
-
-
-
-      citasDiv.innerHTML = datosHTML;
-
-       mostrarHistorial(cita.id_paciente); // Llamar a la función para mostrar el historial del paciente
+      datosDiv.innerHTML = `
+        <table class="datos-cita-table">
+          <thead><tr><th colspan="2">Datos de la cita</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Paciente:</strong></td><td>${esc(cita.nombrePaciente)}</td></tr>
+            <tr><td><strong>Folio:</strong></td><td>${esc(cita.folio)}</td></tr>
+            <tr><td><strong>Fecha:</strong></td><td>${esc(cita.fecha_cita)}</td></tr>
+            <tr><td><strong>Consultorio:</strong></td><td>${esc(cita.numero_consultorio)}</td></tr>
+          </tbody>
+        </table>`;
+      mostrarHistorial(cita.id_paciente);
     })
-    .catch(error => {
-      citasDiv.innerHTML = `<p>Error al cargar los datos</p>`;
-      console.error(error);
-    });
-   
+    .catch(err => { datosDiv.innerHTML = `<p>${esc(err.message)}</p>`; });
 }
 
+function mostrarHistorial(id_paciente) {
+  const div = document.querySelector("#historialPaciente .infoPaciente");
+  div.innerHTML = "<p>Cargando historial…</p>";
 
-//mostrar historial del paciente
-function mostrarHistorial(id_paciente){
-  const DivHistorial = document.getElementById("historialPaciente");
-
-  fetch(`../php/mainDoctor.php?action=getHistorialPaciente&id_paciente=${id_paciente}`)
-    .then(response => {
-      if (!response.ok) {
-        throw new Error("Error al obtener el historial");
-      }
-      return response.json();
-    })
+  fetchJSON(`../php/mainDoctor.php?action=getHistorialPaciente&id_paciente=${encodeURIComponent(id_paciente)}`)
     .then(historial => {
-      if (historial.error) {
-        DivHistorial.innerHTML = `<p>${historial.error}</p>`;
+      if (!historial.length) {
+        div.innerHTML = "<p>Este paciente aún no tiene consultas registradas.</p>";
         return;
       }
-
-      let historialHTML = `
-<table class="datos-cita-table">
-  <thead>
-    <tr><th colspan="2">Historial del Paciente</th></tr>
-  </thead>
-  <tbody>`;
-
-  historialHTML += `
-    <tr>
-      <td><strong>Fecha:</strong></td>
-      <td>${item.fecha_movimiento}</td>
-    </tr>
-    <tr>
-      <td><strong>Paciente:</strong></td>
-      <td>${item.nombre_paciente}</td>
-    </tr>
-    <tr>
-      <td><strong>Doctor:</strong></td>
-      <td>${item.nombre_doctor}</td>
-    </tr>
-    <tr>
-      <td><strong>Especialidad:</strong></td>
-      <td>${item.especialidad}</td>
-    </tr>
-    <tr>
-      <td><strong>Consultorio:</strong></td>
-      <td>${item.consultorio}</td>
-    </tr>
-    <tr>
-      <td><strong>Diagnóstico:</strong></td>
-      <td>${item.diagnostico}</td>
-    </tr>
-    <tr><td colspan="2"><hr></td></tr>
-  `;
-
-historial.forEach(item => {
-  
-});
-
-historialHTML += `</tbody>
-</table>`;
-
-
-      DivHistorial.innerHTML = historialHTML;
+      let html = `<table class="datos-cita-table"><tbody>`;
+      historial.forEach(item => {
+        html += `
+          <tr><td><strong>Fecha:</strong></td><td>${esc(item.fecha_movimiento)}</td></tr>
+          <tr><td><strong>Doctor:</strong></td><td>${esc(item.nombre_doctor)} (${esc(item.especialidad)})</td></tr>
+          <tr><td><strong>Consultorio:</strong></td><td>${esc(item.consultorio)}</td></tr>
+          <tr><td><strong>Diagnóstico:</strong></td><td>${esc(item.diagnostico)}</td></tr>
+          ${item.medicamento ? `<tr><td><strong>Medicamento:</strong></td><td>${esc(item.medicamento)} — ${esc(item.dosis)}</td></tr>` : ''}
+          ${item.observaciones ? `<tr><td><strong>Observaciones:</strong></td><td>${esc(item.observaciones)}</td></tr>` : ''}
+          <tr><td colspan="2"><hr></td></tr>`;
+      });
+      div.innerHTML = html + `</tbody></table>`;
     })
-    .catch(error => {
-      DivHistorial.innerHTML = `<p>Error al cargar el historial</p>`;
-      console.error(error);
-    });
+    .catch(err => { div.innerHTML = `<p>${esc(err.message)}</p>`; });
 }
 
-
-
-
-
-
-document.getElementById("btn-atendidas").addEventListener("click", () => {
-  mostrarCitasAtendidas(todasLasCitas);
-});
-
-document.getElementById("btn-pendientes").addEventListener("click", () => {
-  mostrarCitasPendientes(todasLasCitas);
-});
-
-
-
-
+document.getElementById("btn-atendidas").addEventListener("click", () => mostrarLista('atendidas'));
+document.getElementById("btn-pendientes").addEventListener("click", () => mostrarLista('pendientes'));
 </script>
 
     

@@ -1,21 +1,26 @@
 <?php
-
-$action = $_POST['action'] ?? ($_GET['action'] ?? '');
-
-
-
-session_start();
+// atender.php — el doctor registra la falta o finaliza la cita (receta + bitácora).
 require_once __DIR__ . '/conexion.php';
+require_once __DIR__ . '/citas.php';
 
-if($action == "registrarFalta"){
-    $id_cita = $_POST['id_cita'] ?? null;
+$action     = $_POST['action'] ?? '';
+$id_usuario = requiereApi(ROL_DOCTOR);   // el id del doctor sale de la sesión, no del formulario
+$id_cita    = (int)($_POST['id_cita'] ?? 0);
 
-    if (!$id_cita) {
-        echo json_encode(['success' => false, 'error' => 'Falta el ID de la cita.']);
-        exit;
-    }
-    $sql = "UPDATE cita SET id_estado_cita = 7 WHERE id_cita = ?";
-    $stmt = sqlsrv_query($conn, $sql, [$id_cita]);
+// La cita debe ser de este doctor y estar pagada (pendiente de atender)
+$st = sqlsrv_query($conn,
+    "SELECT c.id_paciente FROM cita c
+     INNER JOIN doctor d ON d.cedula = c.cedula
+     INNER JOIN empleado e ON e.id_empleado = d.id_empleado
+     WHERE c.id_cita = ? AND e.id_usuario = ? AND c.id_estado_cita = ?",
+    [$id_cita, $id_usuario, CITA_PAGADA]);
+$citaRow = $st ? sqlsrv_fetch_array($st, SQLSRV_FETCH_ASSOC) : null;
+if (!$citaRow) {
+    responderJson(['success' => false, 'error' => 'La cita no existe, no es tuya o ya fue atendida.'], 404);
+}
+
+if ($action === 'registrarFalta') {
+    $stmt = sqlsrv_query($conn, 'UPDATE cita SET id_estado_cita = ? WHERE id_cita = ?', [CITA_FALTA, $id_cita]);
 
     if (!$stmt) {
         http_response_code(500);
@@ -32,15 +37,22 @@ exit;
 
 //finalizamos la cita
 
-if($action == 'finalizarCita'){
-    $id_usuario   = $_POST['id_usuario']   ?? null;
-    $id_paciente  = $_POST['id_paciente']  ?? null;
-    $id_cita_php  = $_POST['id_cita']      ?? null;  // sólo si lo necesitas aquí
-    $diagnostico  = $_POST['diagnostico']  ?? null;
-    $nombre_med   = $_POST['nombre_medicamento'] ?? null;
-    $dosis        = $_POST['dosis']        ?? null;
-    $observaciones= $_POST['observaciones'] ?? null;
-    $fechaHora    = date("Y-m-d H:i:s");
+if ($action === 'finalizarCita') {
+    $id_paciente   = (int)$citaRow['id_paciente'];
+    $id_cita_php   = $id_cita;
+    $diagnostico   = trim($_POST['diagnostico'] ?? '');
+    $nombre_med    = trim($_POST['nombre_medicamento'] ?? '');
+    $dosis         = trim($_POST['dosis'] ?? '');
+    $observaciones = trim($_POST['observaciones'] ?? '');
+    $fechaHora     = date('Y-m-d H:i:s');
+
+    if ($diagnostico === '' || $nombre_med === '' || $dosis === '' || $observaciones === '') {
+        responderJson(['success' => false, 'error' => 'Llena todos los campos.'], 400);
+    }
+
+    if (!sqlsrv_begin_transaction($conn)) {
+        responderJson(['success' => false, 'error' => 'No se pudo iniciar la transacción.'], 500);
+    }
 
     try {
         // 1) Obtengo datos del doctor (igual que antes)
@@ -92,16 +104,13 @@ if($action == 'finalizarCita'){
         }
         // Leer el SELECT final del SP
         $row = sqlsrv_fetch_array($stmt, SQLSRV_FETCH_ASSOC);
-        $nuevo_id_receta = $row['id_receta'];
-        $id_cita_sp      = $row['id_cita'];
+        $nuevo_id_receta = $row['id_receta'] ?? null;
+        $id_cita_sp      = $row['id_cita'] ?? $id_cita_php;
+        if (!$nuevo_id_receta) throw new Exception('El procedimiento no regresó el id de la receta.');
 
         // 4) Inserto la bitácora usando las dos IDs obtenidas
         // Primero obtengo nuevo id_bitacora
-        $sql = "SELECT MAX(id_bitacora) AS max_id FROM bitacora";
-        $stmt = sqlsrv_query($conn, $sql);
-        if (!$stmt) throw new Exception("Error al consultar bitácora: ". print_r(sqlsrv_errors(), true));
-        $row = sqlsrv_fetch_array($stmt, SQLSRV_FETCH_ASSOC);
-        $nuevo_id_bitacora = $row['max_id'] + 1;
+        $nuevo_id_bitacora = siguienteId($conn, 'bitacora', 'id_bitacora');
 
         // Inserción definitiva
         $sql = "
@@ -127,11 +136,12 @@ if($action == 'finalizarCita'){
 
 
 
-        $sql3 = "UPDATE cita SET id_estado_cita = 6 WHERE id_cita = ?";
-        $stmt3 = sqlsrv_query($conn, $sql3, [$id_cita_php]);
+        $stmt3 = sqlsrv_query($conn, 'UPDATE cita SET id_estado_cita = ? WHERE id_cita = ?', [CITA_ATENDIDA, $id_cita_php]);
         if (!$stmt3) {
             throw new Exception("Error al actualizar estado de cita: ". print_r(sqlsrv_errors(), true));
         }
+        sqlsrv_commit($conn);
+
         // 5) Respuesta JSON
         header('Content-Type: application/json');
         echo json_encode([
@@ -146,11 +156,11 @@ if($action == 'finalizarCita'){
         
 
     } catch (Exception $e) {
-        http_response_code(500);
-        echo json_encode(["success"=>false, "error"=>$e->getMessage()]);
-        exit;
+        sqlsrv_rollback($conn);
+        error_log('atender.php: ' . $e->getMessage());
+        responderJson(['success' => false, 'error' => 'No se pudo finalizar la cita. Intenta de nuevo.'], 500);
     }
 }
 
+responderJson(['success' => false, 'error' => 'Acción no válida'], 400);
 
-?>

@@ -26,26 +26,46 @@
 
       <!-- Fecha de Nacimiento, CURP y Teléfono -->
       <input type="date" name="fecha_nacimiento" id="fechaNacimiento" required>
-      <input type="text" name="curp" placeholder="CURP" required>
-      <input type="text" name="telefono" placeholder="Teléfono" required>
+      <input type="text" name="curp" placeholder="CURP (18 caracteres)" maxlength="18" required style="text-transform:uppercase">
+      <input type="tel" name="telefono" placeholder="Teléfono (10 dígitos)" pattern="[0-9]{10}" required>
 
       <!-- Correo y usuario -->
       <input type="email" name="correo" placeholder="Correo electrónico" required>
       <input type="hidden" name="nombre_usuario" value="">
 
       <!-- Contraseña y Confirmar -->
-      <input type="password" name="contrasena" placeholder="Contraseña" required>
+      <input type="password" name="contrasena" placeholder="Contraseña (mínimo 8 caracteres)" minlength="8" required>
       <input type="password" name="confirmarContrasena" placeholder="Confirmar contraseña" required>
-
-      <!-- Forzamos tipo de usuario = 1 -->
-      <input type="hidden" name="id_tipo_usuario" value="1">
 
       <button type="submit">Registrarse</button>
       <p>¿Ya tienes cuenta? <a href="login.html">Iniciar sesión</a></p>
+      <p id="errorMsg" style="color: red; font-size: 14px; display: none;"></p>
     </form>
   </div>
 
   <script>
+    // Mensajes de error que regresa registro.php (?error=...)
+    (function () {
+      const msgs = {
+        campos: 'Todos los campos son obligatorios.',
+        pass: 'Las contraseñas no coinciden.',
+        passCorta: 'La contraseña debe tener al menos 8 caracteres.',
+        correo: 'El correo no es válido.',
+        curp: 'La CURP no tiene un formato válido.',
+        telefono: 'El teléfono debe tener 10 dígitos.',
+        fecha: 'La fecha de nacimiento no es válida.',
+        correoExiste: 'Ya existe una cuenta con ese correo.',
+        curpExiste: 'Ya existe un paciente registrado con esa CURP.',
+        bd: 'No se pudo crear la cuenta. Intenta más tarde.'
+      };
+      const err = new URLSearchParams(location.search).get('error');
+      if (err) {
+        const p = document.getElementById('errorMsg');
+        p.textContent = msgs[err] || 'Ocurrió un error.';
+        p.style.display = 'block';
+      }
+    })();
+
     // Fecha máxima = hoy
     const fechaNacimiento = document.getElementById('fechaNacimiento');
     const hoy = new Date().toISOString().split('T')[0];

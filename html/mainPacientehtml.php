@@ -1,9 +1,6 @@
 <?php
-session_start();
-if (empty($_SESSION['id_usuario'])) {
-    header('Location: login.html');
-    exit;
-}
+require_once __DIR__ . '/../php/auth.php';
+requierePagina(ROL_PACIENTE);
 ?>
 
 <!DOCTYPE html>
@@ -23,7 +20,8 @@ if (empty($_SESSION['id_usuario'])) {
         <div class="hospital-name">Hospital Ajedrezado</div>
       </a>
       <div class="profile-button">
-        <a href="perfilPaciente.html">
+        <a href="../php/logout.php" class="logout">Cerrar sesión</a>
+        <a href="perfil.php">
           <img src="../imagenes/sesion.png" alt="Perfil">
         </a>
       </div>
@@ -72,7 +70,7 @@ if (empty($_SESSION['id_usuario'])) {
 
             <div class="form-group">
             <label for="horaCita">Hora de la cita:</label>
-            <input type="time" step="3600" id="horaCita" name="hora_cita" value="12:00" required>
+            <input type="time" step="3600" min="08:00" max="17:00" id="horaCita" name="hora_cita" value="12:00" required>
             </div>
 
             <button type="submit">Solicitar cita</button>
@@ -107,149 +105,116 @@ if (empty($_SESSION['id_usuario'])) {
       f.max = fmt(max);
       document.getElementById('agendarCitaForm')
         .addEventListener('submit', e => {
-          const sel = new Date(f.value);
-          sel.setHours(0,0,0,0);
-          if (sel < new Date(f.min) || sel > new Date(f.max)) {
+          // Comparación de texto AAAA-MM-DD (evita el desfase de zona horaria de new Date())
+          if (f.value < f.min || f.value > f.max) {
             e.preventDefault();
             alert("La fecha debe ser entre 48 hrs y 3 meses desde hoy.");
           }
         });
     })();
 
-    // 3) Mostrar mensaje de error según ?error=
+    // 3) Mostrar mensaje de éxito / error según ?success= / ?error=
     (function(){
-      const err = new URLSearchParams(location.search).get('error');
+      const q = new URLSearchParams(location.search);
+      const p = document.getElementById('errorServidor');
+      if (q.get('success') === '1') {
+        p.textContent = 'Cita registrada. Tienes 48 horas para pagarla desde "Ver mis citas".';
+        p.style.color = 'green';
+        p.style.display = 'block';
+        return;
+      }
+      const err = q.get('error');
       if (!err) return;
       const msgs = {
         '1':'Debe completar todos los campos.',
-        '2':'Fecha fuera de rango.',
-        '3':'Horario inválido (8:00-18:00).',
-        '4':'Ya tienes cita pendiente con este doctor.',
-        '5':'Doctor no disponible en ese horario.'
+        '2':'La fecha debe estar entre 48 horas y 3 meses a partir de hoy.',
+        '3':'Horario fuera del horario de atención del doctor.',
+        '4':'Ya tienes una cita activa con este doctor.',
+        '5':'El doctor no está disponible en ese horario.',
+        '6':'No se pudo registrar la cita. Intenta de nuevo.',
+        '7':'Las citas sólo se agendan de lunes a viernes.'
       };
-      const p = document.getElementById('errorServidor');
       p.textContent = msgs[err] || 'Error desconocido.';
       p.style.display = 'block';
-      alert(msgs[err] || 'Error desconocido.');
     })();
 
-    // Utilidad fetch JSON
+    // Utilidades
     const fetchJSON = url => fetch(url, { credentials: 'include' })
       .then(r => r.ok ? r.json() : Promise.reject(r.statusText));
-
+    const esc = v => String(v ?? '').replace(/[&<>"']/g,
+      c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
     // 4) Cargar y mostrar citas
-    fetchJSON('../php/mainPaciente.php?action=getCitas')
-      .then(showCitas)
-      .catch(err => {
-        document.getElementById('citasContainer')
-          .innerHTML = `<p style="color:red;">${err}</p>`;
-      });
+    function cargarCitas() {
+      fetchJSON('../php/mainPaciente.php?action=getCitas')
+        .then(showCitas)
+        .catch(err => {
+          document.getElementById('citasContainer')
+            .innerHTML = `<p style="color:red;">No se pudieron cargar tus citas (${esc(err)}).</p>`;
+        });
+    }
+    cargarCitas();
 
     function showCitas(data) {
-  const ct = document.getElementById('citasContainer');
-  if (!data.length) {
-    ct.innerHTML = "<p>No tienes citas registradas.</p>";
-    return;
-  }
+      const ct = document.getElementById('citasContainer');
+      if (!data.length) {
+        ct.innerHTML = "<p>No tienes citas registradas.</p>";
+        return;
+      }
 
-  let html = `<table class="citas-table">
-    <thead><tr>
-      <th>Folio</th><th>Doctor</th><th>Fecha</th><th>Hora</th><th>Estado</th><th>Especialidad</th><th></th>
-    </tr></thead><tbody>`;
+      let html = `<table class="citas-table">
+        <thead><tr>
+          <th>Folio</th><th>Doctor</th><th>Fecha</th><th>Hora</th><th>Estado</th><th>Especialidad</th><th></th>
+        </tr></thead><tbody>`;
 
-  data.forEach(r => {
-    const doctor = `${r.nombre_doctor} ${r.apellido_doctor}`;
-    const [fecha, time] = r.fecha_cita.split(' ');
-    const hora = time.slice(0, 5);
+      data.forEach(r => {
+        const [fecha, time] = r.fecha_cita.split(' ');
+        const hora = (time || '').slice(0, 5);
+        let boton = '';
+        if (r.id_estado_cita == 1) {
+          boton = `<button type="button" class="boton" data-id="${esc(r.id_cita)}" data-modo="pagar">Pagar $500</button>`;
+        } else if ([2, 6].includes(Number(r.id_estado_cita))) {
+          boton = `<button type="button" class="boton2" data-id="${esc(r.id_cita)}" data-modo="ver">Comprobante</button>`;
+        }
 
-    
-    let botonPagar = '';
-    if (r.id_estado_cita == 1) {
-      botonPagar = `<button type="submit" class="boton" data-idpaciente="${r.id_paciente}" data-id="${r.id_cita}" data-folio="${r.folio}" data-doctor="${doctor}" data-fecha="${fecha}" data-hora="${hora}" data-especialidad="${r.nombre_especialidad}">Pagar</button>`;
-    }else{
-      botonPagar = `<button type="submit" class="boton2" data-idpaciente="${r.id_paciente}" data-id="${r.id_cita}" data-folio="${r.folio}" data-doctor="${doctor}" data-fecha="${fecha}" data-hora="${hora}" data-especialidad="${r.nombre_especialidad}">Comprobante</button>`;
+        html += `<tr>
+          <td data-label="Folio">${esc(r.folio)}</td>
+          <td data-label="Doctor">${esc(r.nombre_doctor + ' ' + r.apellido_doctor)}</td>
+          <td data-label="Fecha">${esc(fecha)}</td>
+          <td data-label="Hora">${esc(hora)}</td>
+          <td data-label="Estatus">${esc(r.estado_cita)}</td>
+          <td data-label="Especialidad">${esc(r.nombre_especialidad)}</td>
+          <td data-label="">${boton}</td>
+        </tr>`;
+      });
+
+      ct.innerHTML = html + `</tbody></table>`;
     }
 
-    html += `<tr>
-      <td data-label="Folio">${r.folio}</td>
-      <td data-label="Doctor">${doctor}</td>
-      <td data-label="Fecha">${fecha}</td>
-      <td data-label="Hora">${hora}</td>
-      <td data-label="Estatus">${r.estado_cita}</td>
-      <td data-label="Especialidad">${r.nombre_especialidad}</td>
-      <td data-label="Pagar">${botonPagar}</td>
-    </tr>`;
-  });
+    // Pagar / descargar comprobante: se manda sólo el id de la cita;
+    // el servidor saca todos los datos de la base.
+    document.addEventListener('click', e => {
+      const btn = e.target.closest('[data-modo]');
+      if (!btn) return;
+      if (btn.dataset.modo === 'pagar' &&
+          !confirm('¿Confirmas el pago de $500.00 MXN por esta cita?')) return;
 
-  ct.innerHTML = html + `</tbody></table>`;
-}
-
-//mandar el evento de click para el botón de pagar
-document.addEventListener('click', function (e) {
-  if (e.target.matches('.boton')) {
-    const btn = e.target;
-
-    const form = document.createElement('form');
-    form.method = 'POST';
-    form.action = '../php/reciboPDF.php';
-
-    const campos = {
-      id_paciente: btn.dataset.idpaciente,
-      id: btn.dataset.id,
-      folio: btn.dataset.folio,
-      doctor: btn.dataset.doctor,
-      fecha: btn.dataset.fecha,
-      hora: btn.dataset.hora,
-      especialidad: btn.dataset.especialidad
-    };
-
-    for (const name in campos) {
-      const input = document.createElement('input');
-      input.type = 'hidden';
-      input.name = name;
-      input.value = campos[name];
-      form.appendChild(input);
-    }
-
-    document.body.appendChild(form);
-    form.submit();
-  }
-});
-
-//en caso de que solo sea el comprobante del pago
-document.addEventListener('click', function (e) {
-  if (e.target.matches('.boton2')) {
-    const btn = e.target;
-
-    const form = document.createElement('form');
-    form.method = 'POST';
-    form.action = '../php/recibopdf2.php';
-
-    const campos = {
-      id_paciente: btn.dataset.idpaciente,
-      id: btn.dataset.id,
-      folio: btn.dataset.folio,
-      doctor: btn.dataset.doctor,
-      fecha: btn.dataset.fecha,
-      hora: btn.dataset.hora,
-      especialidad: btn.dataset.especialidad
-    };
-
-    for (const name in campos) {
-      const input = document.createElement('input');
-      input.type = 'hidden';
-      input.name = name;
-      input.value = campos[name];
-      form.appendChild(input);
-    }
-
-    document.body.appendChild(form);
-    form.submit();
-  }
-});
-
-    
+      const form = document.createElement('form');
+      form.method = 'POST';
+      form.action = '../php/recibo.php';
+      for (const [name, value] of Object.entries({ id_cita: btn.dataset.id, modo: btn.dataset.modo })) {
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = name;
+        input.value = value;
+        form.appendChild(input);
+      }
+      document.body.appendChild(form);
+      form.submit();
+      form.remove();
+      // El PDF se descarga sin salir de la página; recargamos la tabla para ver el nuevo estado.
+      if (btn.dataset.modo === 'pagar') setTimeout(cargarCitas, 1500);
+    });
 
     // 5) Cargar especialidades
     const selEsp = document.getElementById('especialidadSelect');
